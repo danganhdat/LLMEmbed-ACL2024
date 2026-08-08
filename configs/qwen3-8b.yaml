@@ -1,0 +1,30 @@
+# Swap LLM: Qwen3-8B (Alibaba, KHÔNG gated) thay LLaMA2-7B.
+# Chọn bản 8B để xấp xỉ tham số LLaMA2-7B (hidden=4096, so công bằng).
+# Encoder GIỮ NGUYÊN BERT-large + RoBERTa-large; enc_share=base_encoders -> tái
+# dùng embedding encoder đã extract ở config repro (không phải chạy lại).
+name: qwen3_8b
+emb_root: embeddings
+enc_share: base_encoders
+proj_dim: 1024
+sigma: 1.0
+epoches: 20
+batch_size: 1024
+lr: 1.0e-4
+
+llm:
+  id: Qwen/Qwen3-8B
+  n_layers: 5
+  dtype: bfloat16
+  pooling: mean
+  per_task_len:
+    sst2:   {train: [128, 64],  test: [128, 64]}
+    mr:     {train: [3000, 2],  test: [1500, 4]}
+    agnews: {train: [256, 32],  test: [256, 32]}
+    r8:     {train: [1024, 8],  test: [1024, 8]}
+    r52:    {train: [1024, 8],  test: [1024, 8]}
+
+encoders:
+  - {id: google-bert/bert-large-uncased, pooling: pooler, max_len: 512, step: 512}
+  - {id: FacebookAI/roberta-large,       pooling: cls,    max_len: 512, step: 512}
+
+tasks: [sst2, mr, agnews, r8, r52]

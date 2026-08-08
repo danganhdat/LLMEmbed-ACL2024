@@ -1,66 +1,84 @@
-from DownstreamModel import DownstreamModel
-from torch.utils.data import DataLoader
+# -*- coding: utf-8 -*-
+"""Train + eval đầu phân loại nhẹ (config-driven).
+
+Ví dụ:
+    python main.py --config configs/repro.yaml --task sst2 --device cuda:0
+"""
+import argparse
+import json
+import os
+
+import torch
 import torch.nn as nn
 import torch.optim as optim
+from torch.utils.data import DataLoader
+
+from DownstreamModel import DownstreamModel
+from MyDataset import MyDataset
 from model_op import Train, Test
 from model_op_multi import Train_multi, Test_multi
-import argparse
-import os
-import torch
-from MyDataset import MyDataset
-import json
+from common.config import load_config, emb_dir
+from common.data import TASK_REGISTRY
 
-if __name__ == '__main__':
+
+def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('cuda_no', type=int)
-    parser.add_argument('task', type=str)
-    parser.add_argument('epoches', type=int)
-    parser.add_argument('SIGMA', type=float)
-    parser.add_argument('batch_size', type=int, nargs='?', default=1024)
-    parser.add_argument('lr', type=float, nargs='?', default=1e-4)
+    parser.add_argument('--config', required=True)
+    parser.add_argument('--task', required=True)
+    parser.add_argument('--device', default='cuda:0')
+    parser.add_argument('--seed', type=int, default=42)
     args = parser.parse_args()
-    device = f'cuda:{args.cuda_no}'
+
+    torch.manual_seed(args.seed)
+    cfg = load_config(args.config)
     task = args.task
-    epoches = args.epoches
-    SIGMA = args.SIGMA
-    batch_size = args.batch_size
-    lr = args.lr
+    device = args.device
+    class_num = TASK_REGISTRY[task].class_num
 
-    class_num = {'sst2':2, 'mr':2, 'agnews':4, 'r8':8, 'r52':52}
-    class_num = class_num[task]
+    llm_dir = emb_dir(cfg, 'llm', task)
+    encoder_dirs = [emb_dir(cfg, f'enc{i}', task) for i in range(len(cfg.encoders))]
 
-    l_dataset_path = f'llama2_embedding/{task}/dataset_tensor/'
-    b_dataset_path = f'bert_embedding/{task}/dataset_tensor/'
-    r_dataset_path = f'roberta_embedding/{task}/dataset_tensor/'
-    mode = 'train'
-    train_data = MyDataset(mode, l_dataset_path, b_dataset_path, r_dataset_path)  
-    train_loader = DataLoader(train_data, batch_size=batch_size, shuffle=True, num_workers=4, pin_memory=True)
-    mode = 'test'
-    test_data = MyDataset(mode, l_dataset_path, b_dataset_path, r_dataset_path)   
-    test_loader = DataLoader(test_data, batch_size=batch_size, shuffle=False, num_workers=4, pin_memory=True)
+    train_data = MyDataset('train', llm_dir, encoder_dirs)
+    test_data = MyDataset('test', llm_dir, encoder_dirs)
+    train_loader = DataLoader(train_data, batch_size=cfg.batch_size, shuffle=True,
+                              num_workers=4, pin_memory=True)
+    test_loader = DataLoader(test_data, batch_size=cfg.batch_size, shuffle=False,
+                             num_workers=4, pin_memory=True)
 
-    model = DownstreamModel(class_num, SIGMA).to(device)
+    # Suy chiều từ tensor đã lưu (không hardcode).
+    n_layers = train_data.l_sents_reps.shape[1]
+    llm_dim = train_data.l_sents_reps.shape[2]
+    encoder_dims = [e.shape[1] for e in train_data.enc_sents_reps]
+    print(f"n_layers={n_layers} llm_dim={llm_dim} encoder_dims={encoder_dims} "
+          f"class_num={class_num}")
 
+    model = DownstreamModel(class_num, cfg.sigma, n_layers, llm_dim,
+                            encoder_dims, cfg.proj_dim).to(device)
     loss_fn = nn.CrossEntropyLoss().to(device)
-    optimizer = optim.Adam(model.parameters(), lr)
+    optimizer = optim.Adam(model.parameters(), cfg.lr)
 
     if class_num == 2:
         print('training ...')
-        for epoch in range(epoches):
-            model = model.to(device)
+        for epoch in range(cfg.epoches):
             print(f'--------------------------- epoch {epoch} ---------------------------')
             Train(train_loader, device, model, loss_fn, optimizer)
-        print()
-        print('evaluate ...')
-        Test(test_loader, device, model, loss_fn)
-        
-    # multi-class
-    elif class_num > 2:
+        print('\nevaluate ...')
+        res = Test(test_loader, device, model, loss_fn)
+    else:
         print('training ...')
-        for epoch in range(epoches):
-            model = model.to(device)
+        for epoch in range(cfg.epoches):
             print(f'--------------------------- epoch {epoch} ---------------------------')
             Train_multi(train_loader, device, model, loss_fn, optimizer)
-        print()
-        print('evaluate ...')
-        Test_multi(test_loader, device, model, loss_fn)
+        print('\nevaluate ...')
+        res = Test_multi(test_loader, device, model, loss_fn)
+
+    os.makedirs('results', exist_ok=True)
+    record = {"config": cfg.name, "task": task, "sigma": cfg.sigma,
+              "lr": cfg.lr, "epoches": cfg.epoches, **res}
+    with open('results/results.jsonl', 'a', encoding='utf-8') as f:
+        f.write(json.dumps(record) + '\n')
+    print("RESULT", json.dumps(record))
+
+
+if __name__ == '__main__':
+    main()

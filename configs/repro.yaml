@@ -1,0 +1,28 @@
+# Tái lập baseline gốc: LLaMA2-7B-chat + BERT-large + RoBERTa-large.
+# LLaMA2 là model gated -> cần: export HF_TOKEN=... và accept license trên HuggingFace.
+name: repro
+emb_root: embeddings
+enc_share: base_encoders     # encoder embeddings dùng chung, tái dùng cho config qwen3
+proj_dim: 1024
+sigma: 1.0                   # paper không nêu SIGMA -> mặc định 1.0, cần sweep {0.5,1,2}
+epoches: 20
+batch_size: 1024
+lr: 1.0e-4
+
+llm:
+  id: meta-llama/Llama-2-7b-chat-hf
+  n_layers: 5
+  dtype: float16
+  pooling: mean
+  per_task_len:              # (max_len, step) giữ đúng giá trị code gốc
+    sst2:   {train: [128, 90],  test: [128, 90]}
+    mr:     {train: [3000, 3],  test: [1500, 7]}
+    agnews: {train: [256, 40],  test: [256, 40]}
+    r8:     {train: [1024, 10], test: [1024, 10]}
+    r52:    {train: [1024, 10], test: [1024, 10]}
+
+encoders:
+  - {id: google-bert/bert-large-uncased, pooling: pooler, max_len: 512, step: 512}
+  - {id: FacebookAI/roberta-large,       pooling: cls,    max_len: 512, step: 512}
+
+tasks: [sst2, mr, agnews, r8, r52]
